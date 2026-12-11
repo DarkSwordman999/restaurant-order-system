@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <map>
 #include <ctime>
+#include <initializer_list>
 
 #pragma comment(linker, "/subsystem:windows /entry:mainCRTStartup")
 #pragma comment(lib, "comctl32.lib")
@@ -411,17 +412,20 @@ HWND hTableList, hMenuList, hOrderList, hActiveOrdersList;
 HWND hCreateOrderBtn, hAddItemBtn, hCompleteOrderBtn, hSendToKitchenBtn;
 HWND hStatusText, hSwitchToKitchenBtn, hRevenueText;
 
-HWND hKitchenOrdersList, hKitchenLogList, hKitchenStatsText;
+HWND hKitchenOrdersList, hKitchenLogList, hKitchenStatsText, hKitchenStatsSecondary;
 HWND hStartCookingBtn, hCompleteItemBtn, hMarkServedBtn;
 HWND hSwitchToHallBtn;
+HWND hHallTitle, hKitchenTitle;
+HWND hTableLabel, hMenuLabel, hActiveOrdersLabel, hOrderLabel;
+HWND hKitchenOrdersLabel, hKitchenLogLabel, hKitchenStatsLabel;
+HFONT uiFont, headingFont;
 
 bool isKitchenMode = false;
 
 // ==================== ПРОТОТИПЫ ФУНКЦИЙ ====================
 void CreateHallControls(HWND hwnd);
 void CreateKitchenControls(HWND hwnd);
-void ShowHallInterface();
-void ShowKitchenInterface();
+void ShowInterface();
 void RefreshTableList();
 void RefreshMenuList();
 void RefreshActiveOrdersList();
@@ -447,14 +451,29 @@ int main() {
 
     RegisterClass(&wc);
 
+    RECT workArea = {};
+    int width = 1000;
+    int height = 720;
+    int x = CW_USEDEFAULT;
+    int y = CW_USEDEFAULT;
+    if (SystemParametersInfo(SPI_GETWORKAREA, 0, &workArea, 0)) {
+        const int workWidth = workArea.right - workArea.left;
+        const int workHeight = workArea.bottom - workArea.top;
+        width = min(width, workWidth);
+        height = min(height, workHeight);
+        x = workArea.left + (workWidth - width) / 2;
+        y = workArea.top + (workHeight - height) / 2;
+    }
+
     hMainWindow = CreateWindow(
         "RestaurantClass",
         "Ресторан: Управление заказами",
-        WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-        CW_USEDEFAULT, CW_USEDEFAULT, 1000, 800,
+        WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN,
+        x, y, width, height,
         NULL, NULL, hInstance, NULL
     );
 
+    if (!hMainWindow) return 1;
     ShowWindow(hMainWindow, SW_SHOW);
     UpdateWindow(hMainWindow);
 
@@ -468,53 +487,35 @@ int main() {
 }
 
 // ==================== СОЗДАНИЕ ЭЛЕМЕНТОВ ИНТЕРФЕЙСА ====================
+HWND CreateControl(HWND parent, const char* type, const char* text,
+                   DWORD style, int id = 0, HFONT font = nullptr) {
+    HWND control = CreateWindowA(type, text, WS_CHILD | style,
+        0, 0, 0, 0, parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+        nullptr, nullptr);
+    SendMessage(control, WM_SETFONT,
+        reinterpret_cast<WPARAM>(font ? font : uiFont), FALSE);
+    return control;
+}
+
 void CreateHallControls(HWND hwnd) {
-    hSwitchToKitchenBtn = CreateWindow("BUTTON", "Перейти на кухню",
-        WS_VISIBLE | WS_CHILD | BS_PUSHBUTTON,
-        700, 10, 200, 35, hwnd, (HMENU)10, NULL, NULL);
-
-    CreateWindow("STATIC", "Столы:", WS_VISIBLE | WS_CHILD,
-        12, 50, 200, 20, hwnd, NULL, NULL, NULL);
-    hTableList = CreateWindow("LISTBOX", "", WS_VISIBLE | WS_CHILD | WS_BORDER | LBS_NOTIFY,
-        10, 70, 280, 150, hwnd, NULL, NULL, NULL);
-
-    CreateWindow("STATIC", "Меню:", WS_VISIBLE | WS_CHILD,
-        300, 50, 200, 20, hwnd, NULL, NULL, NULL);
-    hMenuList = CreateWindow("LISTBOX", "", WS_VISIBLE | WS_CHILD | WS_BORDER | LBS_NOTIFY,
-        300, 70, 400, 150, hwnd, NULL, NULL, NULL);
-
-    hCreateOrderBtn = CreateWindow("BUTTON", "Создать заказ",
-        WS_VISIBLE | WS_CHILD | BS_PUSHBUTTON,
-        10, 230, 120, 35, hwnd, (HMENU)1, NULL, NULL);
-    hAddItemBtn = CreateWindow("BUTTON", "Добавить блюдо",
-        WS_VISIBLE | WS_CHILD | BS_PUSHBUTTON,
-        140, 230, 120, 35, hwnd, (HMENU)2, NULL, NULL);
-    hSendToKitchenBtn = CreateWindow("BUTTON", "Передать на кухню",
-        WS_VISIBLE | WS_CHILD | BS_PUSHBUTTON,
-        270, 230, 140, 35, hwnd, (HMENU)4, NULL, NULL);
-    hCompleteOrderBtn = CreateWindow("BUTTON", "Завершить заказ",
-        WS_VISIBLE | WS_CHILD | BS_PUSHBUTTON,
-        420, 230, 120, 35, hwnd, (HMENU)3, NULL, NULL);
-
-    CreateWindow("STATIC", "Активные заказы:", WS_VISIBLE | WS_CHILD,
-        10, 280, 200, 20, hwnd, NULL, NULL, NULL);
-    hActiveOrdersList = CreateWindow("LISTBOX", "", WS_VISIBLE | WS_CHILD | WS_BORDER | LBS_NOTIFY,
-        10, 300, 690, 150, hwnd, NULL, NULL, NULL);
-
-    CreateWindow("STATIC", "Детали заказа:", WS_VISIBLE | WS_CHILD,
-        10, 460, 200, 20, hwnd, NULL, NULL, NULL);
-    hOrderList = CreateWindow("LISTBOX", "", WS_VISIBLE | WS_CHILD | WS_BORDER,
-        10, 480, 690, 150, hwnd, NULL, NULL, NULL);
-
-    // Добавляем отображение выручки
-    CreateWindow("STATIC", "Выручка за день:", WS_VISIBLE | WS_CHILD,
-        700, 50, 200, 20, hwnd, NULL, NULL, NULL);
-    hRevenueText = CreateWindow("STATIC", "0 руб.", WS_VISIBLE | WS_CHILD,
-        700, 70, 200, 30, hwnd, NULL, NULL, NULL);
-
-    hStatusText = CreateWindow("STATIC", "Статус: Готов к работе",
-        WS_VISIBLE | WS_CHILD,
-        10, 640, 800, 20, hwnd, NULL, NULL, NULL);
+    constexpr DWORD list = WS_BORDER | WS_VSCROLL | LBS_NOINTEGRALHEIGHT;
+    hHallTitle = CreateControl(hwnd, "STATIC", "Зал", 0, 0, headingFont);
+    hSwitchToKitchenBtn = CreateControl(hwnd, "BUTTON", "Перейти на кухню", BS_PUSHBUTTON, 10);
+    hTableLabel = CreateControl(hwnd, "STATIC", "Столы", 0);
+    hTableList = CreateControl(hwnd, "LISTBOX", "", list | LBS_NOTIFY);
+    hMenuLabel = CreateControl(hwnd, "STATIC", "Меню", 0);
+    hMenuList = CreateControl(hwnd, "LISTBOX", "", list | LBS_NOTIFY);
+    hCreateOrderBtn = CreateControl(hwnd, "BUTTON", "Создать заказ", BS_PUSHBUTTON, 1);
+    hAddItemBtn = CreateControl(hwnd, "BUTTON", "Добавить блюдо", BS_PUSHBUTTON, 2);
+    hSendToKitchenBtn = CreateControl(hwnd, "BUTTON", "Передать на кухню", BS_PUSHBUTTON, 4);
+    hCompleteOrderBtn = CreateControl(hwnd, "BUTTON", "Завершить заказ", BS_PUSHBUTTON, 3);
+    hActiveOrdersLabel = CreateControl(hwnd, "STATIC", "Активные заказы", 0);
+    hActiveOrdersList = CreateControl(hwnd, "LISTBOX", "", list | LBS_NOTIFY);
+    hOrderLabel = CreateControl(hwnd, "STATIC", "Детали заказа", 0);
+    hOrderList = CreateControl(hwnd, "LISTBOX", "", list);
+    hRevenueText = CreateControl(hwnd, "STATIC", "", SS_RIGHT);
+    hStatusText = CreateControl(hwnd, "STATIC", "Статус: Готов к работе",
+        SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS | SS_CENTERIMAGE | WS_VISIBLE);
 
     RefreshTableList();
     RefreshMenuList();
@@ -523,87 +524,119 @@ void CreateHallControls(HWND hwnd) {
 }
 
 void CreateKitchenControls(HWND hwnd) {
-    hSwitchToHallBtn = CreateWindow("BUTTON", "Вернуться в зал",
-        WS_CHILD | BS_PUSHBUTTON,
-        700, 10, 200, 35, hwnd, (HMENU)11, NULL, NULL);
-
-    CreateWindow("STATIC", "Заказы на кухне:", WS_CHILD,
-        10, 50, 200, 20, hwnd, NULL, NULL, NULL);
-    hKitchenOrdersList = CreateWindow("LISTBOX", "", WS_CHILD | WS_BORDER | LBS_NOTIFY,
-        10, 70, 500, 200, hwnd, NULL, NULL, NULL);
-
-    CreateWindow("STATIC", "Лог кухни:", WS_CHILD,
-        520, 50, 200, 20, hwnd, NULL, NULL, NULL);
-    hKitchenLogList = CreateWindow("LISTBOX", "", WS_CHILD | WS_BORDER,
-        520, 70, 450, 200, hwnd, NULL, NULL, NULL);
-
-    CreateWindow("STATIC", "Статистика кухни:", WS_CHILD,
-        10, 280, 200, 20, hwnd, NULL, NULL, NULL);
-    hKitchenStatsText = CreateWindow("STATIC", "", WS_CHILD,
-        10, 300, 400, 100, hwnd, NULL, NULL, NULL);
-
-    // Изменяем названия кнопок для лучшего понимания
-    hStartCookingBtn = CreateWindow("BUTTON", "Начать след. блюдо",
-        WS_CHILD | BS_PUSHBUTTON,
-        10, 410, 150, 35, hwnd, (HMENU)5, NULL, NULL);
-    hCompleteItemBtn = CreateWindow("BUTTON", "Завершить текущее",
-        WS_CHILD | BS_PUSHBUTTON,
-        170, 410, 150, 35, hwnd, (HMENU)6, NULL, NULL);
-    hMarkServedBtn = CreateWindow("BUTTON", "Подать готовое",
-        WS_CHILD | BS_PUSHBUTTON,
-        330, 410, 150, 35, hwnd, (HMENU)7, NULL, NULL);
+    constexpr DWORD list = WS_BORDER | WS_VSCROLL | LBS_NOINTEGRALHEIGHT;
+    hKitchenTitle = CreateControl(hwnd, "STATIC", "Кухня", 0, 0, headingFont);
+    hSwitchToHallBtn = CreateControl(hwnd, "BUTTON", "Вернуться в зал", BS_PUSHBUTTON, 11);
+    hKitchenOrdersLabel = CreateControl(hwnd, "STATIC", "Заказы на кухне", 0);
+    hKitchenOrdersList = CreateControl(hwnd, "LISTBOX", "", list | LBS_NOTIFY);
+    hKitchenLogLabel = CreateControl(hwnd, "STATIC", "Журнал кухни", 0);
+    hKitchenLogList = CreateControl(hwnd, "LISTBOX", "", list);
+    hKitchenStatsLabel = CreateControl(hwnd, "STATIC", "Статистика кухни", 0);
+    hKitchenStatsText = CreateControl(hwnd, "STATIC", "", 0);
+    hKitchenStatsSecondary = CreateControl(hwnd, "STATIC", "", 0);
+    hStartCookingBtn = CreateControl(hwnd, "BUTTON", "Начать следующее блюдо", BS_PUSHBUTTON, 5);
+    hCompleteItemBtn = CreateControl(hwnd, "BUTTON", "Завершить текущее", BS_PUSHBUTTON, 6);
+    hMarkServedBtn = CreateControl(hwnd, "BUTTON", "Подать готовое", BS_PUSHBUTTON, 7);
 }
 
-void ShowHallInterface() {
-    ShowWindow(hSwitchToKitchenBtn, SW_SHOW);
-    ShowWindow(hTableList, SW_SHOW);
-    ShowWindow(hMenuList, SW_SHOW);
-    ShowWindow(hCreateOrderBtn, SW_SHOW);
-    ShowWindow(hAddItemBtn, SW_SHOW);
-    ShowWindow(hSendToKitchenBtn, SW_SHOW);
-    ShowWindow(hCompleteOrderBtn, SW_SHOW);
-    ShowWindow(hActiveOrdersList, SW_SHOW);
-    ShowWindow(hOrderList, SW_SHOW);
-    ShowWindow(hStatusText, SW_SHOW);
-    ShowWindow(hRevenueText, SW_SHOW);
-
-    ShowWindow(hSwitchToHallBtn, SW_HIDE);
-    ShowWindow(hKitchenOrdersList, SW_HIDE);
-    ShowWindow(hKitchenLogList, SW_HIDE);
-    ShowWindow(hKitchenStatsText, SW_HIDE);
-    ShowWindow(hStartCookingBtn, SW_HIDE);
-    ShowWindow(hCompleteItemBtn, SW_HIDE);
-    ShowWindow(hMarkServedBtn, SW_HIDE);
-
-    SetWindowTextA(hMainWindow, "Ресторан: Управление заказами - Зал");
+void LayoutButtons(initializer_list<HWND> buttons, int x, int y, int width, int gap) {
+    const int count = static_cast<int>(buttons.size());
+    const int usableWidth = width - (count - 1) * gap;
+    int index = 0;
+    for (HWND button : buttons) {
+        const int offset = usableWidth * index / count;
+        const int nextOffset = usableWidth * (index + 1) / count;
+        MoveWindow(button, x + offset + index * gap, y, nextOffset - offset, 34, FALSE);
+        ++index;
+    }
 }
 
-void ShowKitchenInterface() {
-    ShowWindow(hSwitchToKitchenBtn, SW_HIDE);
-    ShowWindow(hTableList, SW_HIDE);
-    ShowWindow(hMenuList, SW_HIDE);
-    ShowWindow(hCreateOrderBtn, SW_HIDE);
-    ShowWindow(hAddItemBtn, SW_HIDE);
-    ShowWindow(hSendToKitchenBtn, SW_HIDE);
-    ShowWindow(hCompleteOrderBtn, SW_HIDE);
-    ShowWindow(hActiveOrdersList, SW_HIDE);
-    ShowWindow(hOrderList, SW_HIDE);
-    ShowWindow(hStatusText, SW_HIDE);
-    ShowWindow(hRevenueText, SW_HIDE);
+void LayoutList(HWND label, HWND list, int x, int y, int width, int height) {
+    MoveWindow(label, x, y, width, 20, FALSE);
+    MoveWindow(list, x, y + 22, width, height - 22, FALSE);
+}
 
-    RefreshKitchenOrdersList();
-    RefreshKitchenLog();
-    RefreshKitchenStats();
+void LayoutControls(HWND hwnd) {
+    RECT client = {};
+    GetClientRect(hwnd, &client);
 
-    ShowWindow(hSwitchToHallBtn, SW_SHOW);
-    ShowWindow(hKitchenOrdersList, SW_SHOW);
-    ShowWindow(hKitchenLogList, SW_SHOW);
-    ShowWindow(hKitchenStatsText, SW_SHOW);
-    ShowWindow(hStartCookingBtn, SW_SHOW);
-    ShowWindow(hCompleteItemBtn, SW_SHOW);
-    ShowWindow(hMarkServedBtn, SW_SHOW);
+    constexpr int margin = 20;
+    constexpr int gap = 14;
+    constexpr int contentTop = 73;
+    const int contentWidth = client.right - 2 * margin;
+    const int statusY = client.bottom - 34;
+    if (contentWidth < 740 || statusY < 460) {
+        return;
+    }
 
-    SetWindowTextA(hMainWindow, "Ресторан: Управление заказами - Кухня");
+    const int right = client.right - margin;
+    const int buttonX = right - 174;
+    MoveWindow(hHallTitle, margin, 17, 180, 39, FALSE);
+    MoveWindow(hKitchenTitle, margin, 17, 180, 39, FALSE);
+    MoveWindow(hSwitchToKitchenBtn, buttonX, 20, 174, 34, FALSE);
+    MoveWindow(hSwitchToHallBtn, buttonX, 20, 174, 34, FALSE);
+    MoveWindow(hRevenueText, 210, 31, buttonX - 227, 22, FALSE);
+    MoveWindow(hStatusText, margin, statusY, contentWidth, 25, FALSE);
+
+    const int hallFirstWidth = (contentWidth - gap) * 2 / 5;
+    const int hallSecondX = margin + hallFirstWidth + gap;
+    const int hallSecondWidth = right - hallSecondX;
+    const int hallContentBottom = statusY - gap;
+    const int actionHeight = 34;
+    const int hallUpperHeight = (hallContentBottom - contentTop - actionHeight - 2 * gap) * 2 / 5;
+    const int hallActionsY = contentTop + hallUpperHeight + gap;
+    const int hallLowerY = hallActionsY + actionHeight + gap;
+    const int hallLowerHeight = hallContentBottom - hallLowerY;
+
+    LayoutList(hTableLabel, hTableList, margin, contentTop, hallFirstWidth, hallUpperHeight);
+    LayoutList(hMenuLabel, hMenuList, hallSecondX, contentTop, hallSecondWidth, hallUpperHeight);
+    LayoutButtons({hCreateOrderBtn, hAddItemBtn, hSendToKitchenBtn, hCompleteOrderBtn},
+        margin, hallActionsY, contentWidth, gap);
+    LayoutList(hActiveOrdersLabel, hActiveOrdersList, margin, hallLowerY, hallFirstWidth, hallLowerHeight);
+    LayoutList(hOrderLabel, hOrderList, hallSecondX, hallLowerY, hallSecondWidth, hallLowerHeight);
+
+    constexpr int statsHeight = 122;
+    const int kitchenActionsY = statusY - gap - actionHeight;
+    const int statsY = kitchenActionsY - gap - statsHeight;
+    const int kitchenFirstWidth = (contentWidth - gap) / 2;
+    const int kitchenSecondX = margin + kitchenFirstWidth + gap;
+    const int kitchenListsHeight = statsY - gap - contentTop;
+    LayoutList(hKitchenOrdersLabel, hKitchenOrdersList,
+        margin, contentTop, kitchenFirstWidth, kitchenListsHeight);
+    LayoutList(hKitchenLogLabel, hKitchenLogList,
+        kitchenSecondX, contentTop, right - kitchenSecondX, kitchenListsHeight);
+    MoveWindow(hKitchenStatsLabel, margin, statsY, contentWidth, 20, FALSE);
+    MoveWindow(hKitchenStatsText, margin, statsY + 22, kitchenFirstWidth, statsHeight - 22, FALSE);
+    MoveWindow(hKitchenStatsSecondary, kitchenSecondX, statsY + 22,
+        right - kitchenSecondX, statsHeight - 22, FALSE);
+    LayoutButtons({hStartCookingBtn, hCompleteItemBtn, hMarkServedBtn},
+        margin, kitchenActionsY, contentWidth, gap);
+    RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
+void ShowInterface() {
+    const HWND hall[] = {hHallTitle, hSwitchToKitchenBtn, hTableLabel, hTableList,
+        hMenuLabel, hMenuList, hCreateOrderBtn, hAddItemBtn, hSendToKitchenBtn,
+        hCompleteOrderBtn, hActiveOrdersLabel, hActiveOrdersList, hOrderLabel,
+        hOrderList, hRevenueText};
+    const HWND kitchen[] = {hKitchenTitle, hSwitchToHallBtn, hKitchenOrdersLabel,
+        hKitchenOrdersList, hKitchenLogLabel, hKitchenLogList, hKitchenStatsLabel,
+        hKitchenStatsText, hKitchenStatsSecondary, hStartCookingBtn, hCompleteItemBtn, hMarkServedBtn};
+
+    for (HWND control : hall) {
+        ShowWindow(control, isKitchenMode ? SW_HIDE : SW_SHOW);
+    }
+    for (HWND control : kitchen) {
+        ShowWindow(control, isKitchenMode ? SW_SHOW : SW_HIDE);
+    }
+    if (isKitchenMode) {
+        RefreshKitchenOrdersList();
+        RefreshKitchenLog();
+        RefreshKitchenStats();
+    }
+    SetWindowTextA(hMainWindow, isKitchenMode
+        ? "Ресторан: Управление заказами - Кухня"
+        : "Ресторан: Управление заказами - Зал");
 }
 
 // ==================== ОБНОВЛЕНИЕ ИНТЕРФЕЙСА ====================
@@ -674,16 +707,17 @@ void RefreshKitchenStats() {
     string statsText = "Заказов завершено сегодня: " + to_string((int)stats["orders_completed_today"]) + "\n" +
                       "Активных заказов: " + to_string((int)stats["active_orders"]) + "\n" +
                       "Блюд готовится: " + to_string((int)stats["items_cooking"]) + "\n" +
-                      "Блюд в ожидании: " + to_string((int)stats["items_waiting"]) + "\n" +
-                      "Блюд готово: " + to_string((int)stats["items_ready"]) + "\n" +
+                      "Блюд в ожидании: " + to_string((int)stats["items_waiting"]);
+    string preparedText = "Блюд готово: " + to_string((int)stats["items_ready"]) + "\n" +
                       "Блюд подано: " + to_string((int)stats["items_served"]) + "\n" +
                       "Выручка за день: " + to_string((int)stats["daily_revenue"]) + " руб.";
     SetWindowTextA(hKitchenStatsText, statsText.c_str());
+    SetWindowTextA(hKitchenStatsSecondary, preparedText.c_str());
 }
 
 void RefreshRevenue() {
     double revenue = dataManager.getTotalRevenue();
-    string revenueText = to_string((int)revenue) + " руб.";
+    string revenueText = "Выручка за день: " + to_string((int)revenue) + " руб.";
     SetWindowTextA(hRevenueText, revenueText.c_str());
 }
 
@@ -731,23 +765,51 @@ void UpdateKitchenStatus(const string& message) {
 // ==================== ОБРАБОТЧИК СОБЫТИЙ ====================
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
     switch (uMsg) {
-        case WM_CREATE:
+        case WM_CREATE: {
+            hMainWindow = hwnd;
+            uiFont = CreateFontA(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+            if (!uiFont) uiFont = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
+            headingFont = CreateFontA(-28, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
             CreateHallControls(hwnd);
             CreateKitchenControls(hwnd);
-            ShowHallInterface();
-            break;
+            LayoutControls(hwnd);
+            ShowInterface();
+            return 0;
+        }
+
+        case WM_SIZE:
+            if (wParam != SIZE_MINIMIZED) LayoutControls(hwnd);
+            return 0;
+
+        case WM_GETMINMAXINFO: {
+            auto* limits = reinterpret_cast<MINMAXINFO*>(lParam);
+            limits->ptMinTrackSize.x = 840;
+            limits->ptMinTrackSize.y = 570;
+            return 0;
+        }
+
+        case WM_CTLCOLORSTATIC: {
+            HDC dc = reinterpret_cast<HDC>(wParam);
+            SetBkColor(dc, GetSysColor(COLOR_WINDOW));
+            SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+            return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
+        }
 
         case WM_COMMAND: {
             int cmd = LOWORD(wParam);
 
             if (cmd == 10) {
                 isKitchenMode = true;
-                ShowKitchenInterface();
+                ShowInterface();
                 break;
             }
             else if (cmd == 11) {
                 isKitchenMode = false;
-                ShowHallInterface();
+                ShowInterface();
                 break;
             }
 
@@ -908,6 +970,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
             break;
 
         case WM_DESTROY:
+            if (headingFont) DeleteObject(headingFont);
+            if (uiFont != GetStockObject(DEFAULT_GUI_FONT)) DeleteObject(uiFont);
             PostQuitMessage(0);
             break;
 
