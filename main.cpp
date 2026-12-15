@@ -1,11 +1,14 @@
+#define UNICODE
+#define _UNICODE
 #include <windows.h>
+#include <libpq-fe.h>
+#include <cstdint>
+#include <memory>
+#include <stdexcept>
 #include <commctrl.h>
 #include <vector>
 #include <string>
-#include <sstream>
 #include <algorithm>
-#include <map>
-#include <ctime>
 #include <initializer_list>
 
 #pragma comment(linker, "/subsystem:windows /entry:mainCRTStartup")
@@ -13,396 +16,226 @@
 
 using namespace std;
 
-// ==================== КЛАССЫ ДАННЫХ ====================
-class MenuItem {
-public:
+struct MenuItem {
     int id;
     string name;
-    string category;
-    double price;
-    int prepTime;
-    string kitchenNotes;
-
-    MenuItem(int i = 0, string n = "", string cat = "", double p = 0.0, int time = 10, string notes = "")
-        : id(i), name(n), category(cat), price(p), prepTime(time), kitchenNotes(notes) {}
+    int64_t price;
 };
 
-class Table {
-public:
+struct Table {
     int number;
     int capacity;
     bool isOccupied;
-    string location;
-
-    Table(int num = 0, int cap = 4, string loc = "Зал")
-        : number(num), capacity(cap), isOccupied(false), location(loc) {}
 };
 
-class OrderItem {
-public:
+struct OrderItem {
+    int id;
     MenuItem item;
     string status;
-    time_t startTime;
-    time_t finishTime;
-    string chefNotes;
-
-    OrderItem(const MenuItem& menuItem)
-        : item(menuItem), status("В ожидании"), startTime(0), finishTime(0), chefNotes("") {}
 };
 
-class Order {
-public:
+struct Order {
     int id;
     int tableNumber;
+    bool sent;
     vector<OrderItem> items;
     string status;
-    time_t createdTime;
-    time_t kitchenAcceptTime;
-    string waiterNotes;
-    int currentCookingIndex; // Новое поле: индекс текущего готовящегося блюда
+    int currentCookingIndex = -1;
 
-    Order(int i = 0, int tableNum = 0)
-        : id(i), tableNumber(tableNum), status("Новый"), createdTime(time(0)),
-          kitchenAcceptTime(0), waiterNotes(""), currentCookingIndex(-1) {}
-
-    double getTotal() const {
-        double total = 0;
-        for (const auto& orderItem : items) {
-            total += orderItem.item.price;
-        }
+    int64_t getTotal() const {
+        int64_t total = 0;
+        for (const auto& entry : items) total += entry.item.price;
         return total;
     }
 
-    void addItem(const MenuItem& item) {
-        items.push_back(OrderItem(item));
-    }
-
-    bool isReady() const {
-        for (const auto& orderItem : items) {
-            if (orderItem.status != "Готово" && orderItem.status != "Подано") {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    bool isServed() const {
-        for (const auto& orderItem : items) {
-            if (orderItem.status != "Подано") {
-                return false;
-            }
-        }
-        return true;
-    }
-
     bool canBeCompleted() const {
-        return isServed() && status != "Завершен";
+        return !items.empty() && all_of(items.begin(), items.end(),
+            [](const OrderItem& entry) { return entry.status == "Подано"; });
     }
 
-    // Новый метод: получение индекса следующего блюда для приготовления
-    int getNextItemToCook() const {
-        for (int i = 0; i < items.size(); i++) {
-            if (items[i].status == "В ожидании") {
-                return i;
-            }
-        }
-        return -1; // Нет блюд для приготовления
-    }
-
-    // Новый метод: получение индекса следующего готового блюда для подачи
-    int getNextItemToServe() const {
-        for (int i = 0; i < items.size(); i++) {
-            if (items[i].status == "Готово") {
-                return i;
-            }
-        }
-        return -1; // Нет готовых блюд
+    int itemWithStatus(const string& wanted) const {
+        const auto item = find_if(items.begin(), items.end(),
+            [&](const OrderItem& entry) { return entry.status == wanted; });
+        return item == items.end() ? 0 : item->id;
     }
 };
 
-// ==================== МОДУЛЬ КУХНИ И ФИНАНСОВ ====================
-class KitchenManager {
-private:
-    vector<Order*> activeOrders;
-    vector<string> kitchenLog;
-    string currentChef;
-    int ordersCompletedToday;
-    double dailyRevenue;
-
-public:
-    KitchenManager() : ordersCompletedToday(0), dailyRevenue(0.0) {
-        currentChef = "Шеф-повар Иванов";
-        kitchenLog.push_back("Кухня запущена");
-    }
-
-    void acceptOrder(Order* order) {
-        if (order && order->status == "Новый") {
-            order->status = "Передан на кухню";
-            order->kitchenAcceptTime = time(0);
-            activeOrders.push_back(order);
-
-            string logEntry = "Заказ #" + to_string(order->id) + " принят на кухню";
-            kitchenLog.push_back(logEntry);
-        }
-    }
-
-    void startCookingItem(Order* order, int itemIndex) {
-        if (order && itemIndex >= 0 && itemIndex < order->items.size()) {
-            order->items[itemIndex].status = "Готовится";
-            order->items[itemIndex].startTime = time(0);
-            order->status = "Готовится";
-            order->currentCookingIndex = itemIndex;
-
-            string logEntry = "Начато приготовление: " + order->items[itemIndex].item.name +
-                            " (Заказ #" + to_string(order->id) + ")";
-            kitchenLog.push_back(logEntry);
-        }
-    }
-
-    // Новый метод: автоматический старт приготовления следующего блюда
-    bool startNextItem(Order* order) {
-        if (!order) return false;
-
-        int nextIndex = order->getNextItemToCook();
-        if (nextIndex >= 0) {
-            startCookingItem(order, nextIndex);
-            return true;
-        }
-        return false;
-    }
-
-    void completeItem(Order* order, int itemIndex, const string& chefNotes = "") {
-        if (order && itemIndex >= 0 && itemIndex < order->items.size()) {
-            order->items[itemIndex].status = "Готово";
-            order->items[itemIndex].finishTime = time(0);
-            order->items[itemIndex].chefNotes = chefNotes;
-            order->currentCookingIndex = -1;
-
-            string logEntry = "Готово: " + order->items[itemIndex].item.name +
-                            " (Заказ #" + to_string(order->id) + ")";
-            kitchenLog.push_back(logEntry);
-
-            // Автоматически начинаем готовить следующее блюдо, если есть
-            if (startNextItem(order)) {
-                logEntry = "Автоматически начато следующее блюдо (Заказ #" + to_string(order->id) + ")";
-                kitchenLog.push_back(logEntry);
-            }
-
-            if (order->isReady()) {
-                order->status = "Готов";
-                string completeLog = "Заказ #" + to_string(order->id) + " полностью готов";
-                kitchenLog.push_back(completeLog);
-            }
-        }
-    }
-
-    void markItemServed(Order* order, int itemIndex) {
-        if (order && itemIndex >= 0 && itemIndex < order->items.size()) {
-            order->items[itemIndex].status = "Подано";
-
-            string logEntry = "Подано: " + order->items[itemIndex].item.name +
-                            " (Заказ #" + to_string(order->id) + ")";
-            kitchenLog.push_back(logEntry);
-
-            bool allServed = true;
-            for (const auto& item : order->items) {
-                if (item.status != "Подано") {
-                    allServed = false;
-                    break;
-                }
-            }
-
-            if (allServed) {
-                order->status = "Подано";
-                string serveLog = "Заказ #" + to_string(order->id) + " полностью подан";
-                kitchenLog.push_back(serveLog);
-
-                // Добавляем в выручку при полной подаче заказа
-                dailyRevenue += order->getTotal();
-
-                auto it = find(activeOrders.begin(), activeOrders.end(), order);
-                if (it != activeOrders.end()) {
-                    activeOrders.erase(it);
-                    ordersCompletedToday++;
-                }
-            }
-        }
-    }
-
-    // Новый метод: автоматическая подача следующего готового блюда
-    bool serveNextItem(Order* order) {
-        if (!order) return false;
-
-        int nextIndex = order->getNextItemToServe();
-        if (nextIndex >= 0) {
-            markItemServed(order, nextIndex);
-            return true;
-        }
-        return false;
-    }
-
-    vector<Order*> getActiveKitchenOrders() const {
-        return activeOrders;
-    }
-
-    vector<string> getKitchenLog(int maxEntries = 20) const {
-        if (kitchenLog.size() <= maxEntries) {
-            return kitchenLog;
-        }
-        return vector<string>(kitchenLog.end() - maxEntries, kitchenLog.end());
-    }
-
-    map<string, double> getKitchenStatistics() const {
-        map<string, double> stats;
-        stats["orders_completed_today"] = ordersCompletedToday;
-        stats["active_orders"] = activeOrders.size();
-        stats["daily_revenue"] = dailyRevenue;
-
-        int cookingItems = 0;
-        int waitingItems = 0;
-        int readyItems = 0;
-        int servedItems = 0;
-
-        for (const auto& order : activeOrders) {
-            for (const auto& item : order->items) {
-                if (item.status == "Готовится") cookingItems++;
-                if (item.status == "В ожидании") waitingItems++;
-                if (item.status == "Готово") readyItems++;
-                if (item.status == "Подано") servedItems++;
-            }
-        }
-
-        stats["items_cooking"] = cookingItems;
-        stats["items_waiting"] = waitingItems;
-        stats["items_ready"] = readyItems;
-        stats["items_served"] = servedItems;
-
-        return stats;
-    }
-
-    double getDailyRevenue() const {
-        return dailyRevenue;
-    }
-};
-
-// ==================== ОСНОВНОЙ МЕНЕДЖЕР ДАННЫХ ====================
 class DataManager {
-private:
+    unique_ptr<PGconn, decltype(&PQfinish)> connection{nullptr, PQfinish};
+    using Result = unique_ptr<PGresult, decltype(&PQclear)>;
     vector<Table> tables;
     vector<MenuItem> menu;
     vector<Order> orders;
-    int nextOrderId;
-    KitchenManager kitchen;
+    vector<string> log;
+    int64_t dailyRevenue = 0;
+    int64_t closedToday = 0;
+
+    Result query(const char* sql, initializer_list<string> parameters = {}) {
+        vector<const char*> values;
+        for (const auto& parameter : parameters) values.push_back(parameter.c_str());
+        Result result(PQexecParams(connection.get(), sql, static_cast<int>(values.size()),
+            nullptr, values.data(), nullptr, nullptr, 0), PQclear);
+        if (!result || (PQresultStatus(result.get()) != PGRES_TUPLES_OK &&
+                        PQresultStatus(result.get()) != PGRES_COMMAND_OK)) {
+            throw runtime_error(result ? PQresultErrorMessage(result.get())
+                                       : PQerrorMessage(connection.get()));
+        }
+        return result;
+    }
+
+    static const char* field(const Result& result, int row, int column) {
+        return PQgetvalue(result.get(), row, column);
+    }
+
+    static string itemStatus(const string& code) {
+        if (code == "cooking") return "Готовится";
+        if (code == "ready") return "Готово";
+        if (code == "served") return "Подано";
+        return "В ожидании";
+    }
 
 public:
-    DataManager() : nextOrderId(1) {
-        initializeData();
-    }
-
-    void initializeData() {
-        tables.push_back(Table(1, 4, "Основной зал"));
-        tables.push_back(Table(2, 2, "Основной зал"));
-        tables.push_back(Table(3, 6, "VIP зал"));
-        tables.push_back(Table(4, 4, "Терраса"));
-
-        menu.push_back(MenuItem(1, "Пицца Маргарита", "Основные блюда", 450, 15, "Печь 250°C"));
-        menu.push_back(MenuItem(2, "Салат Цезарь", "Салаты", 320, 5, "Соус цезарь"));
-        menu.push_back(MenuItem(3, "Стейк Рибай", "Основные блюда", 890, 12, "Medium rare"));
-        menu.push_back(MenuItem(4, "Тирамису", "Десерты", 280, 2, "Охлажденный"));
-        menu.push_back(MenuItem(5, "Кола", "Напитки", 120, 1, "Со льдом"));
-        menu.push_back(MenuItem(6, "Кофе Латте", "Напитки", 180, 3, "Двойной эспрессо"));
-    }
-
-    vector<Table> getTables() const { return tables; }
-    vector<MenuItem> getMenu() const { return menu; }
-    vector<Order> getOrders() const { return orders; }
-    KitchenManager& getKitchen() { return kitchen; }
-
-    Table* getTableByNumber(int number) {
-        for (auto& table : tables) {
-            if (table.number == number) return &table;
+    void connect() {
+        connection.reset(PQconnectdb("connect_timeout=5 application_name=the_bull"));
+        if (!connection) throw runtime_error("Не удалось создать подключение PostgreSQL.");
+        if (PQstatus(connection.get()) != CONNECTION_OK ||
+            PQsetClientEncoding(connection.get(), "UTF8") != 0) {
+            throw runtime_error(PQerrorMessage(connection.get()));
         }
-        return nullptr;
+        query("SET statement_timeout = '5s'");
+        reload();
     }
 
-    MenuItem* getItemById(int id) {
-        for (auto& item : menu) {
-            if (item.id == id) return &item;
-        }
-        return nullptr;
+    void refresh() {
+        if (PQstatus(connection.get()) == CONNECTION_OK) reload();
+        else connect();
     }
 
-    Order* getOrderById(int id) {
-        for (auto& order : orders) {
-            if (order.id == id) return &order;
-        }
-        return nullptr;
-    }
-
-    int createOrder(int tableNumber, const string& waiterNotes = "") {
-        Order newOrder(nextOrderId++, tableNumber);
-        newOrder.waiterNotes = waiterNotes;
-        orders.push_back(newOrder);
-
-        Table* table = getTableByNumber(tableNumber);
-        if (table) table->isOccupied = true;
-
-        return newOrder.id;
-    }
-
-    void addItemToOrder(int orderId, int itemId) {
-        Order* order = getOrderById(orderId);
-        MenuItem* item = getItemById(itemId);
-
-        if (order && item) {
-            order->addItem(*item);
-        }
-    }
-
-    void sendOrderToKitchen(int orderId) {
-        Order* order = getOrderById(orderId);
-        if (order && order->status == "Новый") {
-            kitchen.acceptOrder(order);
-            // Автоматически начинаем готовить первое блюдо
-            kitchen.startNextItem(order);
-        }
-    }
-
-    bool completeOrder(int orderId) {
-        Order* order = getOrderById(orderId);
-        if (order && order->canBeCompleted()) {
-            order->status = "Завершен";
-            Table* table = getTableByNumber(order->tableNumber);
-            if (table) table->isOccupied = false;
-            return true;
-        }
-        return false;
-    }
-
-    vector<Order> getActiveOrders() const {
-        vector<Order> active;
-        for (const auto& order : orders) {
-            if (order.status != "Завершен") {
-                active.push_back(order);
+    void reload() {
+        vector<Table> loadedTables;
+        vector<MenuItem> loadedMenu;
+        vector<Order> loadedOrders;
+        vector<string> loadedLog;
+        query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+        try {
+            auto result = query(
+                "SELECT t.id, t.seats, exists(SELECT FROM restaurant.orders o WHERE "
+                "o.table_id=t.id AND o.closed_at IS NULL) FROM restaurant.dining_tables t ORDER BY t.id");
+            for (int row = 0; row < PQntuples(result.get()); ++row) {
+                loadedTables.push_back({stoi(field(result, row, 0)), stoi(field(result, row, 1)),
+                    *field(result, row, 2) == 't'});
             }
+            result = query("SELECT id,name,price_kopecks FROM restaurant.menu WHERE active ORDER BY id");
+            for (int row = 0; row < PQntuples(result.get()); ++row) {
+                loadedMenu.push_back({stoi(field(result, row, 0)), field(result, row, 1),
+                    stoll(field(result, row, 2))});
+            }
+            result = query(
+                "SELECT o.id,o.table_id,o.sent_at IS NOT NULL,i.id,i.menu_id,i.name,"
+                "i.price_kopecks,i.status FROM restaurant.orders o "
+                "LEFT JOIN restaurant.order_items i ON i.order_id=o.id "
+                "WHERE o.closed_at IS NULL ORDER BY o.id,i.id");
+            for (int row = 0; row < PQntuples(result.get()); ++row) {
+                const int id = stoi(field(result, row, 0));
+                if (loadedOrders.empty() || loadedOrders.back().id != id) {
+                    loadedOrders.push_back({id, stoi(field(result, row, 1)),
+                        *field(result, row, 2) == 't', {}, ""});
+                }
+                if (!PQgetisnull(result.get(), row, 3)) {
+                    auto& order = loadedOrders.back();
+                    const auto status = itemStatus(field(result, row, 7));
+                    if (status == "Готовится") order.currentCookingIndex = static_cast<int>(order.items.size());
+                    order.items.push_back({stoi(field(result, row, 3)),
+                        {stoi(field(result, row, 4)), field(result, row, 5), stoll(field(result, row, 6))},
+                        status});
+                }
+            }
+            for (auto& order : loadedOrders) {
+                if (!order.sent) order.status = "Новый";
+                else if (order.canBeCompleted()) order.status = "Подано";
+                else if (order.currentCookingIndex >= 0) order.status = "Готовится";
+                else order.status = "Готов";
+            }
+            result = query(
+                "SELECT 'Заказ #' || order_id || ' | ' || message FROM "
+                "(SELECT id,order_id,message FROM restaurant.kitchen_log ORDER BY id DESC LIMIT 20) e "
+                "ORDER BY id");
+            for (int row = 0; row < PQntuples(result.get()); ++row) loadedLog.emplace_back(field(result, row, 0));
+            result = query(
+                "SELECT coalesce((SELECT revenue_kopecks FROM restaurant.daily_revenue "
+                "WHERE business_day=restaurant.current_day()),0), "
+                "coalesce((SELECT orders_closed FROM restaurant.daily_revenue "
+                "WHERE business_day=restaurant.current_day()),0)");
+            const auto revenue = stoll(field(result, 0, 0));
+            const auto closed = stoll(field(result, 0, 1));
+            query("COMMIT");
+            tables.swap(loadedTables);
+            menu.swap(loadedMenu);
+            orders.swap(loadedOrders);
+            log.swap(loadedLog);
+            dailyRevenue = revenue;
+            closedToday = closed;
+        } catch (...) {
+            Result rollback(PQexec(connection.get(), "ROLLBACK"), PQclear);
+            throw;
         }
-        return active;
     }
+
+    const vector<Table>& getTables() const { return tables; }
+    const vector<MenuItem>& getMenu() const { return menu; }
+    const vector<Order>& getActiveOrders() const { return orders; }
+    const vector<string>& getKitchenLog() const { return log; }
+    int64_t getTotalRevenue() const { return dailyRevenue; }
+    int64_t getClosedToday() const { return closedToday; }
 
     vector<Order> getKitchenOrders() const {
-        vector<Order> kitchenOrders;
-        for (const auto& order : orders) {
-            if (order.status == "Передан на кухню" || order.status == "Готовится" || order.status == "Готов" || order.status == "Подано") {
-                kitchenOrders.push_back(order);
-            }
-        }
-        return kitchenOrders;
+        vector<Order> result;
+        for (const auto& order : orders) if (order.sent) result.push_back(order);
+        return result;
     }
 
-    double getTotalRevenue() const {
-        return kitchen.getDailyRevenue();
+    const Order* getOrderById(int id) const {
+        const auto found = find_if(orders.begin(), orders.end(),
+            [id](const Order& order) { return order.id == id; });
+        return found == orders.end() ? nullptr : &*found;
+    }
+
+    bool createOrder(int table) {
+        auto result = query("SELECT restaurant.open_order($1::integer)", {to_string(table)});
+        return !PQgetisnull(result.get(), 0, 0);
+    }
+
+    bool act(int order, const string& action, int target = 0) {
+        auto result = query("SELECT restaurant.act($1::integer,$2::text,$3::integer)",
+            {to_string(order), action, to_string(target)});
+        return *field(result, 0, 0) == 't';
     }
 };
+
+wstring Wide(const string& value) {
+    if (value.empty()) return {};
+    const int size = MultiByteToWideChar(CP_UTF8, 0, value.data(),
+        static_cast<int>(value.size()), nullptr, 0);
+    wstring result(size, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, value.data(), static_cast<int>(value.size()),
+        result.data(), size);
+    return result;
+}
+
+void SetText(HWND control, const string& value) {
+    SetWindowTextW(control, Wide(value).c_str());
+}
+
+void AddLine(HWND list, const string& value) {
+    const auto text = Wide(value);
+    SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
+}
+
+string Money(int64_t kopecks) {
+    const int remainder = static_cast<int>(kopecks % 100);
+    return to_string(kopecks / 100) +
+        (remainder ? "," + string(remainder < 10 ? "0" : "") + to_string(remainder) : "") + " руб.";
+}
 
 // ==================== ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ====================
 DataManager dataManager;
@@ -414,7 +247,7 @@ HWND hStatusText, hSwitchToKitchenBtn, hRevenueText;
 
 HWND hKitchenOrdersList, hKitchenLogList, hKitchenStatsText, hKitchenStatsSecondary;
 HWND hStartCookingBtn, hCompleteItemBtn, hMarkServedBtn;
-HWND hSwitchToHallBtn;
+HWND hSwitchToHallBtn, hRefreshBtn;
 HWND hHallTitle, hKitchenTitle;
 HWND hTableLabel, hMenuLabel, hActiveOrdersLabel, hOrderLabel;
 HWND hKitchenOrdersLabel, hKitchenLogLabel, hKitchenStatsLabel;
@@ -435,17 +268,28 @@ void RefreshKitchenStats();
 void RefreshOrderDetails(int orderId);
 void RefreshRevenue();
 void UpdateStatus(const string& message);
-void UpdateKitchenStatus(const string& message);
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 
 // ==================== ГЛАВНАЯ ФУНКЦИЯ ====================
-int main() {
+int main(int argc, char** argv) {
+    const bool checkCooking = argc == 3 && string(argv[1]) == "--check-cooking";
+    try {
+        dataManager.connect();
+        if (checkCooking) {
+            const auto* order = dataManager.getOrderById(stoi(argv[2]));
+            return order && order->sent && order->currentCookingIndex >= 0 ? 0 : 2;
+        }
+    } catch (const exception& error) {
+        if (checkCooking) return 1;
+        MessageBoxW(nullptr, Wide(error.what()).c_str(), L"The Бык · PostgreSQL", MB_OK | MB_ICONERROR);
+        return 1;
+    }
     HINSTANCE hInstance = GetModuleHandle(NULL);
 
     WNDCLASS wc = {};
     wc.lpfnWndProc = WindowProc;
     wc.hInstance = hInstance;
-    wc.lpszClassName = "RestaurantClass";
+    wc.lpszClassName = L"RestaurantClass";
     wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
 
@@ -466,8 +310,8 @@ int main() {
     }
 
     hMainWindow = CreateWindow(
-        "RestaurantClass",
-        "Ресторан: Управление заказами",
+        L"RestaurantClass",
+        L"The Бык · Заказы",
         WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN,
         x, y, width, height,
         NULL, NULL, hInstance, NULL
@@ -489,7 +333,7 @@ int main() {
 // ==================== СОЗДАНИЕ ЭЛЕМЕНТОВ ИНТЕРФЕЙСА ====================
 HWND CreateControl(HWND parent, const char* type, const char* text,
                    DWORD style, int id = 0, HFONT font = nullptr) {
-    HWND control = CreateWindowA(type, text, WS_CHILD | style,
+    HWND control = CreateWindowW(Wide(type).c_str(), Wide(text).c_str(), WS_CHILD | style,
         0, 0, 0, 0, parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
         nullptr, nullptr);
     SendMessage(control, WM_SETFONT,
@@ -571,11 +415,13 @@ void LayoutControls(HWND hwnd) {
 
     const int right = client.right - margin;
     const int buttonX = right - 174;
+    const int refreshX = buttonX - 124;
+    MoveWindow(hRefreshBtn, refreshX, 20, 112, 34, FALSE);
     MoveWindow(hHallTitle, margin, 17, 180, 39, FALSE);
     MoveWindow(hKitchenTitle, margin, 17, 180, 39, FALSE);
     MoveWindow(hSwitchToKitchenBtn, buttonX, 20, 174, 34, FALSE);
     MoveWindow(hSwitchToHallBtn, buttonX, 20, 174, 34, FALSE);
-    MoveWindow(hRevenueText, 210, 31, buttonX - 227, 22, FALSE);
+    MoveWindow(hRevenueText, 210, 31, refreshX - 227, 22, FALSE);
     MoveWindow(hStatusText, margin, statusY, contentWidth, 25, FALSE);
 
     const int hallFirstWidth = (contentWidth - gap) * 2 / 5;
@@ -634,9 +480,7 @@ void ShowInterface() {
         RefreshKitchenLog();
         RefreshKitchenStats();
     }
-    SetWindowTextA(hMainWindow, isKitchenMode
-        ? "Ресторан: Управление заказами - Кухня"
-        : "Ресторан: Управление заказами - Зал");
+    SetText(hMainWindow, isKitchenMode ? "The Бык · Кухня" : "The Бык · Зал");
 }
 
 // ==================== ОБНОВЛЕНИЕ ИНТЕРФЕЙСА ====================
@@ -646,7 +490,7 @@ void RefreshTableList() {
     for (const auto& table : tables) {
         string status = table.isOccupied ? "Занят" : "Свободен";
         string item = "Стол " + to_string(table.number) + " (" + to_string(table.capacity) + " пер.) - " + status;
-        SendMessageA(hTableList, LB_ADDSTRING, 0, (LPARAM)item.c_str());
+        AddLine(hTableList, item);
     }
 }
 
@@ -654,8 +498,8 @@ void RefreshMenuList() {
     SendMessage(hMenuList, LB_RESETCONTENT, 0, 0);
     auto menu = dataManager.getMenu();
     for (const auto& item : menu) {
-        string listItem = item.name + " - " + to_string((int)item.price) + " руб. (" + to_string(item.prepTime) + " мин)";
-        SendMessageA(hMenuList, LB_ADDSTRING, 0, (LPARAM)listItem.c_str());
+        string listItem = item.name + " - " + Money(item.price);
+        AddLine(hMenuList, listItem);
     }
 }
 
@@ -663,10 +507,9 @@ void RefreshActiveOrdersList() {
     SendMessage(hActiveOrdersList, LB_RESETCONTENT, 0, 0);
     auto orders = dataManager.getActiveOrders();
     for (const auto& order : orders) {
-        string canComplete = order.canBeCompleted() ? " [МОЖНО ЗАВЕРШИТЬ]" : "";
-        string item = "Заказ #" + to_string(order.id) + " | Стол: " + to_string(order.tableNumber) +
-                     " | Статус: " + order.status + " | Сумма: " + to_string((int)order.getTotal()) + " руб." + canComplete;
-        SendMessageA(hActiveOrdersList, LB_ADDSTRING, 0, (LPARAM)item.c_str());
+        const string item = "#" + to_string(order.id) + " · Стол " + to_string(order.tableNumber) +
+            " · " + order.status + " · " + Money(order.getTotal());
+        AddLine(hActiveOrdersList, item);
     }
 }
 
@@ -674,27 +517,17 @@ void RefreshKitchenOrdersList() {
     SendMessage(hKitchenOrdersList, LB_RESETCONTENT, 0, 0);
     auto orders = dataManager.getKitchenOrders();
     for (const auto& order : orders) {
-        int cooking = 0, waiting = 0, ready = 0, served = 0;
-        for (const auto& item : order.items) {
-            if (item.status == "Готовится") cooking++;
-            if (item.status == "В ожидании") waiting++;
-            if (item.status == "Готово") ready++;
-            if (item.status == "Подано") served++;
-        }
-
-        string item = "Заказ #" + to_string(order.id) + " | Стол: " + to_string(order.tableNumber) +
-                     " | " + order.status + " | " + to_string(order.items.size()) + " блюд " +
-                     "(Ожидание: " + to_string(waiting) + ", Готовится: " + to_string(cooking) +
-                     ", Готово: " + to_string(ready) + ", Подано: " + to_string(served) + ")";
-        SendMessageA(hKitchenOrdersList, LB_ADDSTRING, 0, (LPARAM)item.c_str());
+        const string item = "#" + to_string(order.id) + " · Стол " + to_string(order.tableNumber) +
+            " · " + order.status + " · Блюд: " + to_string(order.items.size());
+        AddLine(hKitchenOrdersList, item);
     }
 }
 
 void RefreshKitchenLog() {
     SendMessage(hKitchenLogList, LB_RESETCONTENT, 0, 0);
-    auto log = dataManager.getKitchen().getKitchenLog();
+    auto log = dataManager.getKitchenLog();
     for (const auto& entry : log) {
-        SendMessageA(hKitchenLogList, LB_ADDSTRING, 0, (LPARAM)entry.c_str());
+        AddLine(hKitchenLogList, entry);
     }
     int count = SendMessage(hKitchenLogList, LB_GETCOUNT, 0, 0);
     if (count > 0) {
@@ -703,63 +536,66 @@ void RefreshKitchenLog() {
 }
 
 void RefreshKitchenStats() {
-    auto stats = dataManager.getKitchen().getKitchenStatistics();
-    string statsText = "Заказов завершено сегодня: " + to_string((int)stats["orders_completed_today"]) + "\n" +
-                      "Активных заказов: " + to_string((int)stats["active_orders"]) + "\n" +
-                      "Блюд готовится: " + to_string((int)stats["items_cooking"]) + "\n" +
-                      "Блюд в ожидании: " + to_string((int)stats["items_waiting"]);
-    string preparedText = "Блюд готово: " + to_string((int)stats["items_ready"]) + "\n" +
-                      "Блюд подано: " + to_string((int)stats["items_served"]) + "\n" +
-                      "Выручка за день: " + to_string((int)stats["daily_revenue"]) + " руб.";
-    SetWindowTextA(hKitchenStatsText, statsText.c_str());
-    SetWindowTextA(hKitchenStatsSecondary, preparedText.c_str());
+    const auto orders = dataManager.getKitchenOrders();
+    int waiting = 0, cooking = 0, ready = 0, served = 0;
+    for (const auto& order : orders) {
+        for (const auto& item : order.items) {
+            if (item.status == "В ожидании") ++waiting;
+            else if (item.status == "Готовится") ++cooking;
+            else if (item.status == "Готово") ++ready;
+            else ++served;
+        }
+    }
+    const string statsText = "Заказов закрыто за смену: " + to_string(dataManager.getClosedToday()) + "\n" +
+        "Заказов на кухне: " + to_string(orders.size()) + "\n" +
+        "Блюд готовится: " + to_string(cooking) + "\n" +
+        "Блюд в ожидании: " + to_string(waiting);
+    const string preparedText = "Блюд готово: " + to_string(ready) + "\n" +
+        "Блюд подано: " + to_string(served) + "\n" +
+        "Выручка за смену: " + Money(dataManager.getTotalRevenue());
+    SetText(hKitchenStatsText, statsText);
+    SetText(hKitchenStatsSecondary, preparedText);
 }
 
 void RefreshRevenue() {
-    double revenue = dataManager.getTotalRevenue();
-    string revenueText = "Выручка за день: " + to_string((int)revenue) + " руб.";
-    SetWindowTextA(hRevenueText, revenueText.c_str());
+    const string revenueText = "Выручка за смену: " + Money(dataManager.getTotalRevenue());
+    SetText(hRevenueText, revenueText);
 }
 
 void RefreshOrderDetails(int orderId) {
     SendMessage(hOrderList, LB_RESETCONTENT, 0, 0);
     auto order = dataManager.getOrderById(orderId);
     if (order) {
-        SendMessageA(hOrderList, LB_ADDSTRING, 0, (LPARAM)"=== ДЕТАЛИ ЗАКАЗА ===");
-        SendMessageA(hOrderList, LB_ADDSTRING, 0, (LPARAM)("Статус: " + order->status).c_str());
+        AddLine(hOrderList, "=== ДЕТАЛИ ЗАКАЗА ===");
+        AddLine(hOrderList, ("Статус: " + order->status));
 
         // Показываем текущее готовящееся блюдо
         if (order->currentCookingIndex >= 0 && order->currentCookingIndex < order->items.size()) {
             string cooking = "Сейчас готовится: " + order->items[order->currentCookingIndex].item.name;
-            SendMessageA(hOrderList, LB_ADDSTRING, 0, (LPARAM)cooking.c_str());
+            AddLine(hOrderList, cooking);
         }
 
         for (int i = 0; i < order->items.size(); i++) {
             const auto& orderItem = order->items[i];
             string prefix = (i == order->currentCookingIndex) ? ">>> " : "";
             string listItem = prefix + orderItem.item.name + " - " +
-                            to_string((int)orderItem.item.price) + " руб. [" + orderItem.status + "]";
-            SendMessageA(hOrderList, LB_ADDSTRING, 0, (LPARAM)listItem.c_str());
+                            Money(orderItem.item.price) + " [" + orderItem.status + "]";
+            AddLine(hOrderList, listItem);
         }
-        string total = "ИТОГО: " + to_string((int)order->getTotal()) + " руб.";
-        SendMessageA(hOrderList, LB_ADDSTRING, 0, (LPARAM)total.c_str());
+        string total = "ИТОГО: " + Money(order->getTotal());
+        AddLine(hOrderList, total);
 
         if (order->canBeCompleted()) {
-            SendMessageA(hOrderList, LB_ADDSTRING, 0, (LPARAM)"=== ЗАКАЗ МОЖНО ЗАВЕРШИТЬ ===");
+            AddLine(hOrderList, "=== ЗАКАЗ МОЖНО ЗАВЕРШИТЬ ===");
         } else {
-            SendMessageA(hOrderList, LB_ADDSTRING, 0, (LPARAM)"=== НЕ ВСЕ БЛЮДА ПОДАНЫ ===");
+            AddLine(hOrderList, "=== НЕ ВСЕ БЛЮДА ПОДАНЫ ===");
         }
     }
 }
 
 void UpdateStatus(const string& message) {
     string status = "Статус: " + message;
-    SetWindowTextA(hStatusText, status.c_str());
-}
-
-void UpdateKitchenStatus(const string& message) {
-    string status = "Кухня: " + message;
-    UpdateStatus(status);
+    SetText(hStatusText, status);
 }
 
 // ==================== ОБРАБОТЧИК СОБЫТИЙ ====================
@@ -776,6 +612,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
                 CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
             CreateHallControls(hwnd);
             CreateKitchenControls(hwnd);
+            hRefreshBtn = CreateControl(hwnd, "BUTTON", "Обновить", BS_PUSHBUTTON | WS_VISIBLE, 12);
             LayoutControls(hwnd);
             ShowInterface();
             return 0;
@@ -800,167 +637,88 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
         }
 
         case WM_COMMAND: {
-            int cmd = LOWORD(wParam);
+            const int command = LOWORD(wParam);
+            auto selected = [](HWND list) { return static_cast<int>(SendMessageW(list, LB_GETCURSEL, 0, 0)); };
 
-            if (cmd == 10) {
-                isKitchenMode = true;
-                ShowInterface();
-                break;
-            }
-            else if (cmd == 11) {
-                isKitchenMode = false;
-                ShowInterface();
-                break;
-            }
+            try {
+                if (command == 10 || command == 11 || command == 12) {
+                    dataManager.refresh();
+                    if (command != 12) isKitchenMode = command == 10;
+                    RefreshTableList();
+                    RefreshMenuList();
+                    RefreshActiveOrdersList();
+                    RefreshOrderDetails(0);
+                    RefreshRevenue();
+                    ShowInterface();
+                    UpdateStatus("Данные обновлены");
+                    break;
+                }
 
-            if (!isKitchenMode) {
-                if (cmd == 1) {
-                    int tableIndex = SendMessage(hTableList, LB_GETCURSEL, 0, 0);
-                    if (tableIndex >= 0) {
-                        auto tables = dataManager.getTables();
-                        if (tableIndex < tables.size() && !tables[tableIndex].isOccupied) {
-                            int orderId = dataManager.createOrder(tables[tableIndex].number);
-                            RefreshTableList();
-                            RefreshActiveOrdersList();
-                            UpdateStatus("Создан новый заказ для стола " + to_string(tables[tableIndex].number));
-                        }
+                bool changed = false;
+                string message;
+                int orderId = 0;
+                if (command == 1) {
+                    const int index = selected(hTableList);
+                    const auto& tables = dataManager.getTables();
+                    if (index < 0 || static_cast<size_t>(index) >= tables.size()) {
+                        UpdateStatus("Выберите стол");
+                        break;
                     }
-                }
-                else if (cmd == 2) {
-                    int orderIndex = SendMessage(hActiveOrdersList, LB_GETCURSEL, 0, 0);
-                    int menuIndex = SendMessage(hMenuList, LB_GETCURSEL, 0, 0);
-
-                    if (orderIndex >= 0 && menuIndex >= 0) {
-                        auto orders = dataManager.getActiveOrders();
-                        auto menu = dataManager.getMenu();
-
-                        if (orderIndex < orders.size() && menuIndex < menu.size()) {
-                            dataManager.addItemToOrder(orders[orderIndex].id, menu[menuIndex].id);
-                            RefreshActiveOrdersList();
-                            RefreshOrderDetails(orders[orderIndex].id);
-                            UpdateStatus("Добавлено блюдо в заказ");
-                        }
+                    changed = dataManager.createOrder(tables[index].number);
+                    message = "Заказ создан";
+                } else {
+                    const auto orders = isKitchenMode ? dataManager.getKitchenOrders() : dataManager.getActiveOrders();
+                    const int index = selected(isKitchenMode ? hKitchenOrdersList : hActiveOrdersList);
+                    if (HIWORD(wParam) == LBN_SELCHANGE && reinterpret_cast<HWND>(lParam) == hActiveOrdersList) {
+                        RefreshOrderDetails(index >= 0 && static_cast<size_t>(index) < orders.size()
+                            ? orders[index].id : 0);
+                        break;
                     }
-                }
-                else if (cmd == 3) {
-                    int orderIndex = SendMessage(hActiveOrdersList, LB_GETCURSEL, 0, 0);
-                    if (orderIndex >= 0) {
-                        auto orders = dataManager.getActiveOrders();
-                        if (orderIndex < orders.size()) {
-                            if (dataManager.completeOrder(orders[orderIndex].id)) {
-                                RefreshTableList();
-                                RefreshActiveOrdersList();
-                                RefreshRevenue();
-                                SendMessage(hOrderList, LB_RESETCONTENT, 0, 0);
-                                UpdateStatus("Заказ завершен");
-                            } else {
-                                UpdateStatus("Ошибка: не все блюда поданы!");
+                    if (command < 2 || command > 7) break;
+                    if (index < 0 || static_cast<size_t>(index) >= orders.size()) {
+                        UpdateStatus("Выберите заказ");
+                        break;
+                    }
+                    const auto& order = orders[index];
+                    orderId = order.id;
+                    switch (command) {
+                        case 2: {
+                            const int menuIndex = selected(hMenuList);
+                            const auto& menu = dataManager.getMenu();
+                            if (menuIndex < 0 || static_cast<size_t>(menuIndex) >= menu.size()) {
+                                UpdateStatus("Выберите блюдо");
+                                return 0;
                             }
+                            changed = dataManager.act(orderId, "add", menu[menuIndex].id);
+                            message = "Блюдо добавлено";
+                            break;
                         }
+                        case 3: changed = dataManager.act(orderId, "close"); message = "Заказ закрыт"; break;
+                        case 4: changed = dataManager.act(orderId, "send"); message = "Заказ передан на кухню"; break;
+                        case 5: changed = dataManager.act(orderId, "start"); message = "Приготовление начато"; break;
+                        case 6: changed = dataManager.act(orderId, "ready", order.itemWithStatus("Готовится")); message = "Блюдо готово"; break;
+                        case 7: changed = dataManager.act(orderId, "serve", order.itemWithStatus("Готово")); message = "Блюдо подано"; break;
                     }
                 }
-                else if (cmd == 4) {
-                    int orderIndex = SendMessage(hActiveOrdersList, LB_GETCURSEL, 0, 0);
-                    if (orderIndex >= 0) {
-                        auto orders = dataManager.getActiveOrders();
-                        if (orderIndex < orders.size()) {
-                            dataManager.sendOrderToKitchen(orders[orderIndex].id);
-                            RefreshActiveOrdersList();
-                            RefreshKitchenOrdersList();
-                            RefreshKitchenLog();
-                            UpdateStatus("Заказ передан на кухню");
-                        }
-                    }
+                dataManager.reload();
+                RefreshTableList();
+                RefreshActiveOrdersList();
+                RefreshKitchenOrdersList();
+                RefreshKitchenLog();
+                RefreshKitchenStats();
+                RefreshRevenue();
+                RefreshOrderDetails(orderId);
+                const auto refreshed = isKitchenMode ? dataManager.getKitchenOrders() : dataManager.getActiveOrders();
+                const auto entry = find_if(refreshed.begin(), refreshed.end(),
+                    [orderId](const Order& order) { return order.id == orderId; });
+                if (entry != refreshed.end()) {
+                    SendMessageW(isKitchenMode ? hKitchenOrdersList : hActiveOrdersList,
+                                 LB_SETCURSEL, entry - refreshed.begin(), 0);
                 }
-                else if (HIWORD(wParam) == LBN_SELCHANGE) {
-                    if ((HWND)lParam == hActiveOrdersList) {
-                        int orderIndex = SendMessage(hActiveOrdersList, LB_GETCURSEL, 0, 0);
-                        if (orderIndex >= 0) {
-                            auto orders = dataManager.getActiveOrders();
-                            if (orderIndex < orders.size()) {
-                                RefreshOrderDetails(orders[orderIndex].id);
-                            }
-                        }
-                    }
-                }
-            } else {
-                if (cmd == 5) {
-                    int orderIndex = SendMessage(hKitchenOrdersList, LB_GETCURSEL, 0, 0);
-                    if (orderIndex >= 0) {
-                        auto orders = dataManager.getKitchenOrders();
-                        if (orderIndex < orders.size()) {
-                            Order* order = dataManager.getOrderById(orders[orderIndex].id);
-                            if (order) {
-                                if (dataManager.getKitchen().startNextItem(order)) {
-                                    RefreshKitchenOrdersList();
-                                    RefreshKitchenLog();
-                                    RefreshKitchenStats();
-                                    UpdateKitchenStatus("Начато приготовление следующего блюда");
-                                } else {
-                                    UpdateKitchenStatus("Нет блюд для приготовления");
-                                }
-                            }
-                        }
-                    }
-                }
-                else if (cmd == 6) {
-                    int orderIndex = SendMessage(hKitchenOrdersList, LB_GETCURSEL, 0, 0);
-                    if (orderIndex >= 0) {
-                        auto orders = dataManager.getKitchenOrders();
-                        if (orderIndex < orders.size()) {
-                            Order* order = dataManager.getOrderById(orders[orderIndex].id);
-                            if (order) {
-                                // Завершаем текущее готовящееся блюдо
-                                if (order->currentCookingIndex >= 0 &&
-                                    order->currentCookingIndex < order->items.size()) {
-                                    dataManager.getKitchen().completeItem(order,
-                                        order->currentCookingIndex,
-                                        "Отлично приготовлено!");
-                                    RefreshKitchenOrdersList();
-                                    RefreshKitchenLog();
-                                    RefreshKitchenStats();
-                                    RefreshActiveOrdersList();
-                                    UpdateKitchenStatus("Блюдо готово");
-                                } else {
-                                    // Ищем первое блюдо "Готовится"
-                                    for (int i = 0; i < order->items.size(); i++) {
-                                        if (order->items[i].status == "Готовится") {
-                                            dataManager.getKitchen().completeItem(order, i,
-                                                "Отлично приготовлено!");
-                                            RefreshKitchenOrdersList();
-                                            RefreshKitchenLog();
-                                            RefreshKitchenStats();
-                                            RefreshActiveOrdersList();
-                                            UpdateKitchenStatus("Блюдо готово");
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                else if (cmd == 7) {
-                    int orderIndex = SendMessage(hKitchenOrdersList, LB_GETCURSEL, 0, 0);
-                    if (orderIndex >= 0) {
-                        auto orders = dataManager.getKitchenOrders();
-                        if (orderIndex < orders.size()) {
-                            Order* order = dataManager.getOrderById(orders[orderIndex].id);
-                            if (order) {
-                                if (dataManager.getKitchen().serveNextItem(order)) {
-                                    RefreshKitchenOrdersList();
-                                    RefreshKitchenLog();
-                                    RefreshKitchenStats();
-                                    RefreshActiveOrdersList();
-                                    RefreshRevenue();
-                                    UpdateKitchenStatus("Блюдо подано");
-                                } else {
-                                    UpdateKitchenStatus("Нет готовых блюд для подачи");
-                                }
-                            }
-                        }
-                    }
-                }
+                UpdateStatus(changed ? message : "Операция недоступна для текущего состояния");
+            } catch (const exception& error) {
+                UpdateStatus("Ошибка PostgreSQL. Проверьте подключение и обновите данные.");
+                MessageBoxW(hwnd, Wide(error.what()).c_str(), L"Ошибка PostgreSQL", MB_OK | MB_ICONERROR);
             }
             break;
         }
