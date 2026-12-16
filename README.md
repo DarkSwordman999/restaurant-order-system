@@ -35,7 +35,7 @@ sequenceDiagram
 
 | Ситуация | Результат |
 | --- | --- |
-| Дважды открыли заказ на один стол | В базе остался один открытый заказ |
+| Попытались открыть второй заказ на занятый стол | В базе остался один открытый заказ |
 | Закрыли приложение во время приготовления | Новый процесс EXE восстановил готовящееся блюдо |
 | Цена бургера в меню изменилась с 400 ₽ до 999 ₽ | В открытом заказе сохранилась цена 400 ₽ |
 | Попытались закрыть заказ до подачи всех блюд | PostgreSQL отклонил операцию |
@@ -50,9 +50,9 @@ sequenceDiagram
 3. Подключитесь из PowerShell. Укажите свою роль PostgreSQL и путь к установленному клиенту.
 
 ```powershell
+$env:PGHOST = 'localhost'
 createdb -E UTF8 -T template0 the_bull
 psql -X -v ON_ERROR_STOP=1 -d the_bull -f db/install.sql
-$env:PGHOST = 'localhost'
 $env:PGDATABASE = 'the_bull'
 ./run.ps1 -PgRoot 'C:/Program Files/PostgreSQL/18'
 ```
