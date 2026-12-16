@@ -55,8 +55,8 @@ try {
     Expect (Query "SELECT restaurant.act($order,'serve',$first)") 't' 'Serve first dish'
     Expect (Query "SELECT restaurant.act($order,'serve',$first)") 'f' 'Stale serve is rejected'
     Expect (Query "SELECT restaurant.act($order,'ready',$second)") 't' 'Finish automatically started second dish'
-    Expect (Query "SELECT restaurant.act($order,'serve',$second)") 't' 'Serve second dish'
-    Expect (Query "SELECT restaurant.act($order,'close')") 't' 'Close served order'
+    python (Join-Path $PSScriptRoot 'check_concurrent_service.py') $psql $database $order $second
+    if ($LASTEXITCODE -ne 0) { throw 'Concurrent hall and kitchen check failed.' }
     Expect (Query "SELECT restaurant.act($order,'close')") 'f' 'Duplicate close is rejected'
     Expect (Query 'SELECT orders_closed,revenue_kopecks FROM restaurant.daily_revenue') '1|120000' 'One closed order at original prices'
     Expect (Query 'SELECT restaurant.open_order(1) IS NOT NULL') 't' 'Closing frees the table'
