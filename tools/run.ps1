@@ -6,9 +6,9 @@ param(
 $ErrorActionPreference = 'Stop'
 if (!$PgRoot) { throw 'Set PG_ROOT or pass -PgRoot to the PostgreSQL installation directory.' }
 if (!$Exe) {
-    $Exe = Join-Path $PSScriptRoot 'TheBull.exe'
+    $Exe = Join-Path $PSScriptRoot 'restaurant-pos.exe'
     if (!(Test-Path -LiteralPath $Exe -PathType Leaf)) {
-        $Exe = Join-Path (Split-Path -Parent $PSScriptRoot) 'bin/Release/TheBull.exe'
+        $Exe = Join-Path (Split-Path -Parent $PSScriptRoot) 'bin/Release/restaurant-pos.exe'
     }
 }
 $client = Join-Path $PgRoot 'bin'
@@ -18,7 +18,7 @@ if (!(Test-Path -LiteralPath (Join-Path $client 'libpq.dll') -PathType Leaf)) {
 $previousDatabase = $env:PGDATABASE
 $previousPath = $env:Path
 try {
-    if (!$env:PGDATABASE) { $env:PGDATABASE = 'the_bull' }
+    if (!$env:PGDATABASE) { $env:PGDATABASE = 'restaurant_pos' }
     $env:Path = "$client;$previousPath"
     Start-Process -FilePath (Resolve-Path -LiteralPath $Exe).Path
 } finally {

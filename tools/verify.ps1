@@ -6,11 +6,11 @@ param(
 $ErrorActionPreference = 'Stop'
 if (!$PgRoot) { throw 'Set PG_ROOT or pass -PgRoot to the PostgreSQL installation directory.' }
 $root = Split-Path -Parent $PSScriptRoot
-if (!$Exe) { $Exe = Join-Path $root 'bin/Release/TheBull.exe' }
+if (!$Exe) { $Exe = Join-Path $root 'bin/Release/restaurant-pos.exe' }
 $exePath = (Resolve-Path -LiteralPath $Exe).Path
 $client = Join-Path $PgRoot 'bin'
 $psql = Join-Path $client 'psql.exe'
-$database = 'the_bull_test_' + [guid]::NewGuid().ToString('N')
+$database = 'restaurant_pos_test_' + [guid]::NewGuid().ToString('N')
 $previousDatabase = $env:PGDATABASE
 $previousPath = $env:Path
 

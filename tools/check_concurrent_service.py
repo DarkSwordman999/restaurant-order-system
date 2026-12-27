@@ -16,7 +16,7 @@ def main():
     args = parser.parse_args()
     command = [args.psql, "-w", "-XAtq", "-v", "ON_ERROR_STOP=1", "-d", args.database]
     stamp = uuid4().hex[:12]
-    kitchen_name, hall_name = f"bull_kitchen_{stamp}", f"bull_hall_{stamp}"
+    kitchen_name, hall_name = f"restaurant_kitchen_{stamp}", f"restaurant_hall_{stamp}"
 
     def session(name):
         return subprocess.Popen(

@@ -11,8 +11,10 @@
 #include <algorithm>
 #include <initializer_list>
 
+#ifdef _MSC_VER
 #pragma comment(linker, "/subsystem:windows /entry:mainCRTStartup")
 #pragma comment(lib, "comctl32.lib")
+#endif
 
 using namespace std;
 
@@ -570,14 +572,14 @@ void RefreshOrderDetails(int orderId) {
         AddLine(hOrderList, ("Статус: " + order->status));
 
         // Показываем текущее готовящееся блюдо
-        if (order->currentCookingIndex >= 0 && order->currentCookingIndex < order->items.size()) {
+        if (order->currentCookingIndex >= 0 && static_cast<size_t>(order->currentCookingIndex) < order->items.size()) {
             string cooking = "Сейчас готовится: " + order->items[order->currentCookingIndex].item.name;
             AddLine(hOrderList, cooking);
         }
 
-        for (int i = 0; i < order->items.size(); i++) {
+        for (size_t i = 0; i < order->items.size(); i++) {
             const auto& orderItem = order->items[i];
-            string prefix = (i == order->currentCookingIndex) ? ">>> " : "";
+            string prefix = (order->currentCookingIndex >= 0 && i == static_cast<size_t>(order->currentCookingIndex)) ? ">>> " : "";
             string listItem = prefix + orderItem.item.name + " - " +
                             Money(orderItem.item.price) + " [" + orderItem.status + "]";
             AddLine(hOrderList, listItem);

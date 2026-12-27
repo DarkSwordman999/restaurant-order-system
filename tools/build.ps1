@@ -8,8 +8,8 @@ if (!$PgRoot) { throw 'Set PG_ROOT or pass -PgRoot to the PostgreSQL installatio
 $root = Split-Path -Parent $PSScriptRoot
 $output = Join-Path $root 'bin/Release'
 New-Item -ItemType Directory -Force $output | Out-Null
-$exe = Join-Path $output 'TheBull.exe'
-$options = @('-std=c++17', '-O2', '-s', '-static', '-mwindows',
+$exe = Join-Path $output 'restaurant-pos.exe'
+$options = @('-std=c++17', '-O2', '-Wall', '-s', '-static', '-mwindows',
     "-I$(Join-Path $PgRoot 'include')", (Join-Path $root 'main.cpp'),
     (Join-Path $PgRoot 'bin/libpq.dll'), '-o', $exe, '-lcomctl32', '-lgdi32')
 & $Compiler @options
