@@ -1,39 +1,36 @@
 # Restaurant Order System
 
-**A native Windows application for running a restaurant floor.**
-The hall and kitchen screens carry an order from the table to the pass;
-PostgreSQL restores open orders after a reboot, preserves the original
-price, and counts revenue exactly once. No Qt. No Electron. No frameworks.
-The whole app is one `.cpp` file.
+**Нативное Windows-приложение для управления залом ресторана.**
+Интерфейсы зала и кухни ведут заказ от стола до подачи. PostgreSQL восстанавливает открытые заказы после перезапуска, сохраняет исходную цену и учитывает выручку ровно один раз. Без Qt, Electron и фреймворков. Весь код приложения находится в одном файле `.cpp`.
 
 **C++17 · WinAPI · PostgreSQL** · [Скачать Windows x64](https://github.com/DarkSwordman999/restaurant-order-system/releases/latest) · [Запустить приложение](#запуск-на-windows) · [Что проверено](#что-проверено-на-postgresql)
 
-## Why no Qt
+## Почему без Qt
 
-The application targets Windows only, so cross-platform abstractions would add little value.
-Win32 and the native common controls cover the hall, kitchen and report views.
-Working with window procedures and messages makes the application’s event flow explicit.
-The result is a native interface without a Qt runtime or widget framework dependency.
+Приложение рассчитано только на Windows, поэтому кроссплатформенные абстракции здесь не дают существенных преимуществ.
+Win32 и стандартных элементов управления достаточно для экранов зала, кухни и отчётности.
+Оконные процедуры и сообщения позволяют явно проследить обработку событий.
+В результате интерфейс работает без зависимости от среды выполнения Qt.
 
-## Why no Electron
+## Почему без Electron
 
-This POS needs forms, tables and a kitchen queue, not a browser.
-Using Win32 avoids packaging a Chromium runtime or a JavaScript application layer.
-The executable talks to PostgreSQL directly through libpq.
+Ресторанной системе нужны формы, таблицы и очередь кухни, а не браузер.
+Win32 позволяет не включать в поставку Chromium и слой JavaScript.
+Приложение напрямую взаимодействует с PostgreSQL через libpq.
 
-## Why one file
+## Почему весь код в одном файле
 
-Keeping the application in `main.cpp` makes the complete path from a button click to a SQL operation easy to trace.
-The file contains the Win32 interface, database access and application-side coordination.
-PostgreSQL still owns the durable state and transaction rules in `db/install.sql`.
-This is a deliberate scope choice for a compact Windows application, not a rule for larger systems.
+В `main.cpp` легко проследить весь путь от нажатия кнопки до выполнения SQL-запроса.
+Здесь находятся Win32-интерфейс, доступ к БД и координация действий приложения.
+За постоянное состояние и транзакционные правила отвечает PostgreSQL; схема хранится в `db/install.sql`.
+Это осознанное решение для компактного Windows-приложения, а не универсальный подход для больших систем.
 
-## What I learned
+## Чему я научился
 
-- Win32 is event-driven: the window procedure and `WM_COMMAND` make control events and UI state explicit.
-- libpq's `PQexecParams` keeps query text separate from values; connection and result lifetimes need deliberate management.
-- A transaction must protect the order's state transition, not just individual writes: the hall waits for the kitchen's final commit before closing.
-- Persistence and idempotency matter together: recover an in-progress dish after restart and record revenue only once at the original order price.
+- Win32 строится вокруг событий: оконная процедура и `WM_COMMAND` позволяют явно управлять реакцией элементов интерфейса.
+- `PQexecParams` в libpq отделяет текст запроса от параметров; временем жизни соединений и результатов нужно управлять явно.
+- Транзакция должна защищать переход состояния заказа, а не отдельную запись: зал ждёт завершения последней кухонной транзакции.
+- Восстановление и идемпотентность дополняют друг друга: готовящееся блюдо восстанавливается после перезапуска, выручка учитывается только один раз по исходной цене.
 
 ## Заказ №1 · стол №1 · 1 200 ₽
 
@@ -106,7 +103,7 @@ $env:PGDATABASE = 'restaurant_pos'
 
 На одном столе может быть один открытый заказ. После передачи блюда попадают в очередь. Перезапуск сохраняет активное блюдо и историю кухни. Закрыть заказ можно после подачи всех позиций. При закрытии стол освобождается, а выручка вычисляется по сохранённым ценам. Повторное закрытие не меняет результат.
 
-## Build
+## Сборка и автопроверка
 
 Интерфейс использует чистый WinAPI. Код приложения находится в одном main.cpp. Для сборки нужны MinGW-w64 x64 и клиент PostgreSQL с libpq.dll и заголовками. Для автопроверки нужен Python 3.
 
@@ -119,7 +116,7 @@ set "PATH=%PGROOT%\bin;%PATH%"
 g++ -std=c++17 -O2 -Wall -static -o restaurant-pos.exe main.cpp -lcomctl32 -lgdi32 -L "%PGROOT%\bin" -l:libpq.dll
 ```
 
-The database name is read from PGDATABASE (e.g. restaurant_pos).
+Имя базы данных считывается из переменной окружения `PGDATABASE` (например, `restaurant_pos`).
 
 Для автоматической проверки и запуска через существующие скрипты (артефакт сборки: `bin/Release/restaurant-pos.exe`):
 
