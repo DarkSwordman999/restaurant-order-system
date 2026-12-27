@@ -1,7 +1,11 @@
 # Restaurant Order System
 
+[English →](README.en.md)
+
 **Нативное Windows-приложение для управления залом ресторана.**
 Интерфейсы зала и кухни ведут заказ от стола до подачи. PostgreSQL восстанавливает открытые заказы после перезапуска, сохраняет исходную цену и учитывает выручку ровно один раз. Без Qt, Electron и фреймворков. Весь код приложения находится в одном файле `.cpp`.
+
+![Restaurant POS: зал, кухня, закрытие стола и восстановление после перезапуска](screenshots/restaurant-pos-demo.gif)
 
 **C++17 · WinAPI · PostgreSQL** · [Скачать Windows x64](https://github.com/DarkSwordman999/restaurant-order-system/releases/latest) · [Запустить приложение](#запуск-на-windows) · [Что проверено](#что-проверено-на-postgresql)
 
