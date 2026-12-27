@@ -96,7 +96,7 @@ class DataManager {
 
 public:
     void connect() {
-        connection.reset(PQconnectdb("connect_timeout=5 application_name=the_bull"));
+        connection.reset(PQconnectdb("connect_timeout=5 application_name=restaurant_pos"));
         if (!connection) throw runtime_error("Не удалось создать подключение PostgreSQL.");
         if (PQstatus(connection.get()) != CONNECTION_OK ||
             PQsetClientEncoding(connection.get(), "UTF8") != 0) {
@@ -281,7 +281,7 @@ int main(int argc, char** argv) {
         }
     } catch (const exception& error) {
         if (checkCooking) return 1;
-        MessageBoxW(nullptr, Wide(error.what()).c_str(), L"The Бык · PostgreSQL", MB_OK | MB_ICONERROR);
+        MessageBoxW(nullptr, Wide(error.what()).c_str(), L"Restaurant POS ·PostgreSQL", MB_OK | MB_ICONERROR);
         return 1;
     }
     HINSTANCE hInstance = GetModuleHandle(NULL);
@@ -311,7 +311,7 @@ int main(int argc, char** argv) {
 
     hMainWindow = CreateWindow(
         L"RestaurantClass",
-        L"The Бык · Заказы",
+        L"Restaurant POS ·Заказы",
         WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN,
         x, y, width, height,
         NULL, NULL, hInstance, NULL
@@ -480,7 +480,7 @@ void ShowInterface() {
         RefreshKitchenLog();
         RefreshKitchenStats();
     }
-    SetText(hMainWindow, isKitchenMode ? "The Бык · Кухня" : "The Бык · Зал");
+    SetText(hMainWindow, isKitchenMode ? "Restaurant POS ·Кухня" : "Restaurant POS ·Зал");
 }
 
 // ==================== ОБНОВЛЕНИЕ ИНТЕРФЕЙСА ====================

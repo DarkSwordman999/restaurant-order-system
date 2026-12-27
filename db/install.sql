@@ -148,9 +148,9 @@ WHERE o.closed_at IS NOT NULL GROUP BY o.business_day;
 INSERT INTO dining_tables VALUES (1,4,'Зал'), (2,2,'Зал'), (3,6,'Зал'), (4,4,'Зал')
 ON CONFLICT DO NOTHING;
 
--- Sample from https://thebull.ru/menu/ (2026-12-16), prices in kopecks.
+-- Sample menu, prices in kopecks.
 INSERT INTO menu(id,name,category,price_kopecks) VALUES
-    (1,'Бургер THE БЫК','Бургеры',40000),
+    (1,'Бургер классик','Бургеры',40000),
     (2,'Стейк Рибай травяной','Стейки',80000),
     (3,'Баклажаны в панировке','Закуски',40000),
     (4,'Стейк Фланк','Стейки',70000),
