@@ -135,3 +135,5 @@ $env:PGDATABASE = 'restaurant_pos'
 Verification uses a temporary PostgreSQL database and a separate EXE process while a dish is cooking. It checks duplicate table opening, forbidden transitions, the original price after a menu price change, and the one-time recording of RUB 1,200 for a closed order.
 
 [First-version architecture](docs/design.md) includes the order-processing design, diagrams, and test scenarios.
+
+**Clean Windows build:** the exact compilation command passed on a fresh Windows Server 2025 GitHub-hosted runner with MinGW-w64 15.2 and PostgreSQL 17 (the installed version on the runner; the local path above is an example for PostgreSQL 18). The job resets the preconfigured compiler and PostgreSQL variables and produces `restaurant-pos.exe`. [Verification log](https://github.com/DarkSwordman999/restaurant-order-system/actions/runs/52152974312).
