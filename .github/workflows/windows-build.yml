@@ -1,0 +1,47 @@
+name: Windows MinGW build
+on:
+  push:
+    branches: [main]
+    paths:
+      - main.cpp
+      - README.md
+      - README.en.md
+      - .github/workflows/windows-build.yml
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  verify-readme-command:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Verify the README command in a clean environment
+        shell: cmd
+        run: |
+          @echo off
+          set "CLEAN_GPP="
+          for /f "delims=" %%g in ('where g++') do if not defined CLEAN_GPP set "CLEAN_GPP=%%~dpg"
+          if not defined CLEAN_GPP exit /b 1
+          set "PATH=%CLEAN_GPP%;%SystemRoot%\System32;%SystemRoot%"
+          set "PGROOT="
+          set "PGBIN="
+          set "PGDATABASE="
+          set "PGHOST="
+          set "CPLUS_INCLUDE_PATH="
+          set "C_INCLUDE_PATH="
+          set "CPATH="
+          set "LIBRARY_PATH="
+          set "INCLUDE="
+          set "LIB="
+          set "PGROOT=C:\Program Files\PostgreSQL\17"
+          set "CPLUS_INCLUDE_PATH=%PGROOT%\include"
+          set "PATH=%PGROOT%\bin;%PATH%"
+          if not exist "%PGROOT%\include\libpq-fe.h" exit /b 1
+          if not exist "%PGROOT%\bin\libpq.dll" exit /b 1
+          g++ --version
+          if errorlevel 1 exit /b 1
+          g++ -std=c++17 -O2 -Wall -static -o restaurant-pos.exe main.cpp -lcomctl32 -lgdi32 -L "%PGROOT%\bin" -l:libpq.dll
+          if errorlevel 1 exit /b 1
+          if not exist restaurant-pos.exe exit /b 1
+          dir restaurant-pos.exe
