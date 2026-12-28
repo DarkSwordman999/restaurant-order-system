@@ -140,6 +140,53 @@ BEGIN
 END;
 $$;
 
+-- One logical operation may be retried after a lost connection/commit response.
+-- The receipt and the business change commit or roll back together.
+CREATE TABLE IF NOT EXISTS command_receipts (
+    request_id uuid PRIMARY KEY,
+    action text NOT NULL,
+    order_or_table integer NOT NULL,
+    target integer,
+    result integer,
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+
+CREATE OR REPLACE FUNCTION execute_once(p_request uuid, p_action text, p_order_or_table integer,
+                                        p_target integer DEFAULT NULL)
+RETURNS integer LANGUAGE plpgsql SET search_path = restaurant, pg_catalog
+AS $$
+DECLARE
+    receipt command_receipts%ROWTYPE;
+    outcome integer;
+BEGIN
+    IF p_request IS NULL OR p_order_or_table IS NULL OR p_action IS NULL OR
+       p_action NOT IN ('open','add','send','start','ready','serve','close') THEN
+        RAISE EXCEPTION 'Invalid restaurant command' USING ERRCODE = '22023';
+    END IF;
+    INSERT INTO command_receipts(request_id,action,order_or_table,target)
+    VALUES(p_request,p_action,p_order_or_table,p_target)
+    ON CONFLICT (request_id) DO NOTHING;
+    IF NOT FOUND THEN
+        -- A duplicate waits for the first transaction to finish before reading its receipt.
+        SELECT * INTO STRICT receipt FROM command_receipts WHERE request_id = p_request;
+        IF receipt.action IS DISTINCT FROM p_action OR
+           receipt.order_or_table IS DISTINCT FROM p_order_or_table OR
+           receipt.target IS DISTINCT FROM p_target THEN
+            RAISE EXCEPTION 'Request identifier already used for a different command'
+              USING ERRCODE = '22023';
+        END IF;
+        RETURN receipt.result;
+    END IF;
+    IF p_action = 'open' THEN
+        outcome := coalesce(open_order(p_order_or_table), 0);
+    ELSE
+        outcome := CASE WHEN act(p_order_or_table, p_action, p_target) THEN 1 ELSE 0 END;
+    END IF;
+    UPDATE command_receipts SET result = outcome WHERE request_id = p_request;
+    RETURN outcome;
+END;
+$$;
+
 CREATE OR REPLACE VIEW daily_revenue AS
 SELECT o.business_day, count(DISTINCT o.id) AS orders_closed, sum(i.price_kopecks) AS revenue_kopecks
 FROM orders o JOIN order_items i ON i.order_id = o.id

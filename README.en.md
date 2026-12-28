@@ -1,5 +1,7 @@
 # Restaurant Order System
 
+**Retry safety:** after upgrading the schema, the application retries an unconfirmed action using the same UUID; the atomic receipt prevents duplicate order items or closing an order twice. [Migration and integration test](docs/design.md).
+
 [Русский →](README.md)
 
 **A native Windows application for running a restaurant floor.**

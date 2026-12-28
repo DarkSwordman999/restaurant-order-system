@@ -85,6 +85,32 @@ class DataManager {
         return result;
     }
 
+    int executeOnce(const string& action, int orderOrTable, int target = 0) {
+        if (!connection || PQstatus(connection.get()) != CONNECTION_OK) connect();
+        // Allocate the identifier before any mutation; reuse it after transport failure.
+        auto allocated = query("SELECT gen_random_uuid()");
+        const string requestId = field(allocated, 0, 0);
+        auto execute = [&]() {
+            auto result = query("SELECT restaurant.execute_once($1::uuid,$2::text,$3::integer,$4::integer)",
+                {requestId, action, to_string(orderOrTable), to_string(target)});
+            return stoi(field(result, 0, 0));
+        };
+        try {
+            return execute();
+        } catch (const runtime_error&) {
+            // Business errors must not be retried. A broken connection has an unknown
+            // commit outcome, so retry exactly the same id after reconnecting.
+            if (PQstatus(connection.get()) == CONNECTION_OK) throw;
+            try {
+                connect();
+                return execute();
+            } catch (const runtime_error&) {
+                throw runtime_error("Не удалось подтвердить команду. Обновите состояние и проверьте "
+                    "операцию перед повтором. Идентификатор: " + requestId);
+            }
+        }
+    }
+
     static const char* field(const Result& result, int row, int column) {
         return PQgetvalue(result.get(), row, column);
     }
@@ -109,7 +135,7 @@ public:
     }
 
     void refresh() {
-        if (PQstatus(connection.get()) == CONNECTION_OK) reload();
+        if (connection && PQstatus(connection.get()) == CONNECTION_OK) reload();
         else connect();
     }
 
@@ -203,14 +229,11 @@ public:
     }
 
     bool createOrder(int table) {
-        auto result = query("SELECT restaurant.open_order($1::integer)", {to_string(table)});
-        return !PQgetisnull(result.get(), 0, 0);
+        return executeOnce("open", table) > 0;
     }
 
     bool act(int order, const string& action, int target = 0) {
-        auto result = query("SELECT restaurant.act($1::integer,$2::text,$3::integer)",
-            {to_string(order), action, to_string(target)});
-        return *field(result, 0, 0) == 't';
+        return executeOnce(action, order, target) == 1;
     }
 };
 
